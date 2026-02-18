@@ -1,0 +1,115 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Serverless Drug CSV API using Lambda, API Gateway, DynamoDB
+
+Resources:
+
+  DrugTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: DrugDiscoveryData
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: drug_name
+          AttributeType: S
+      KeySchema:
+        - AttributeName: drug_name
+          KeyType: HASH
+
+  DrugApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: lambda.amazonaws.com
+              Action: sts:AssumeRole
+      ManagedPolicyArns:
+          - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: DynamoAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:BatchWriteItem
+                  - dynamodb:Scan
+                Resource: !GetAtt DrugTable.Arn
+  DrugApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: DrugCsvApiFunction
+      Runtime: python3.12
+      Handler: app.lambda_handler
+      Role: !GetAtt DrugApiRole.Arn
+      Timeout: 30
+      Environment:
+        Variables:
+          DRUG_TABLE: DrugDiscoveryData
+      Code:
+        ZipFile: |
+          # Placeholder — replace with packaged zip upload via S3 for real deploy
+          def lambda_handler(event, context):
+              return {"statusCode":200,"body":"Deploy with packaged code"}
+
+  ApiGateway:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: DrugCsvApi
+
+  ApiResourceUpload:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      ParentId: !GetAtt ApiGateway.RootResourceId
+      PathPart: upload
+      RestApiId: !Ref ApiGateway
+
+  ApiResourceDrugs:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      ParentId: !GetAtt ApiGateway.RootResourceId
+      PathPart: drugs
+      RestApiId: !Ref ApiGateway
+
+  UploadMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref ApiGateway
+      ResourceId: !Ref ApiResourceUpload
+      HttpMethod: POST
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${DrugApiFunction.Arn}/invocations
+
+  DrugsMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref ApiGateway
+      ResourceId: !Ref ApiResourceDrugs
+      HttpMethod: GET
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${DrugApiFunction.Arn}/invocations
+
+  LambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref DrugApiFunction
+      Principal: apigateway.amazonaws.com
+
+  ApiDeployment:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn:
+      - UploadMethod
+      - DrugsMethod
+    Properties:
+      RestApiId: !Ref ApiGateway
+      StageName: prod
